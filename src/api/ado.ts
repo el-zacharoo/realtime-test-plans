@@ -35,12 +35,24 @@ async function adoResponse(path: string, signal: AbortSignal): Promise<Response>
     return response;
 }
 
+async function readJson<T>(response: Response): Promise<T> {
+    const text = await response.text();
+    if (!text.trim()) {
+        throw new Error(`Azure DevOps returned an empty response (${response.status}).`);
+    }
+    try {
+        return JSON.parse(text) as T;
+    } catch {
+        throw new Error(`Azure DevOps returned an unreadable response (${response.status}).`);
+    }
+}
+
 async function adoJson<T>(path: string, signal: AbortSignal): Promise<T> {
     const response = await adoResponse(path, signal);
     if (!response.ok) {
         throw new Error(`Azure DevOps request failed (${response.status}).`);
     }
-    return (await response.json()) as T;
+    return readJson<T>(response);
 }
 
 function messagesFrom(updates: AdoUpdate[]): string[] {
@@ -59,7 +71,7 @@ async function fetchUpdates(id: number, signal: AbortSignal): Promise<AdoUpdate[
         const response = await adoResponse(path, signal);
         if (response.status === 404) return null;
         if (!response.ok) throw new Error(`Couldn't read suite ${id} (${response.status}).`);
-        const data = (await response.json()) as { value?: AdoUpdate[] };
+        const data = await readJson<{ value?: AdoUpdate[] }>(response);
         const page = data.value ?? [];
         updates.push(...page);
         if (page.length < 200) return updates;
@@ -79,7 +91,7 @@ async function fetchTitles(ids: number[], into: Map<number, string>, signal: Abo
             await load(chunk.slice(mid));
             return;
         }
-        const data = (await response.json()) as { value?: WorkItem[] };
+        const data = await readJson<{ value?: WorkItem[] }>(response);
         for (const item of data.value ?? []) {
             const title = item.fields["System.Title"];
             if (typeof title === "string" && title.trim()) into.set(item.id, title);

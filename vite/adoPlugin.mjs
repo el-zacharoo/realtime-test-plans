@@ -1,10 +1,15 @@
 // Dev session + ADO proxy. The PAT is sealed into an HttpOnly cookie and
 // attached to /ado-api requests. The browser never reads the token back.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+// Production uses netlify/functions/session.mjs and ado-proxy.mjs instead.
 import { readFileSync } from "node:fs";
-
-const COOKIE_NAME = "ado_session";
-const TTL_MS = 48 * 60 * 60 * 1000;
+import {
+    TTL_MS,
+    adoPatIsValid,
+    publicSession,
+    sealSession,
+    sessionFromCookieHeader,
+    setCookieHeader,
+} from "../netlify/functions/lib/session.mjs";
 
 function readOrg() {
     try {
@@ -25,91 +30,6 @@ function readOrg() {
     return process.env.ADO_ORG || process.env.VITE_ADO_ORG || "aucklandtransport";
 }
 
-function secret() {
-    return process.env.SESSION_SECRET || "dev-only-ado-session-secret";
-}
-
-function key() {
-    return createHash("sha256").update(secret()).digest();
-}
-
-function sealSession(pat, savedAt = Date.now()) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key(), iv);
-    const enc = Buffer.concat([
-        cipher.update(JSON.stringify({ pat, savedAt }), "utf8"),
-        cipher.final(),
-    ]);
-    const tag = cipher.getAuthTag();
-    return Buffer.concat([iv, tag, enc]).toString("base64url");
-}
-
-function openSession(token) {
-    try {
-        const buf = Buffer.from(token, "base64url");
-        if (buf.length < 29) return null;
-        const iv = buf.subarray(0, 12);
-        const tag = buf.subarray(12, 28);
-        const enc = buf.subarray(28);
-        const decipher = createDecipheriv("aes-256-gcm", key(), iv);
-        decipher.setAuthTag(tag);
-        const plain = Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
-        const data = JSON.parse(plain);
-        if (!data?.pat || !data.savedAt) return null;
-        if (Date.now() - data.savedAt > TTL_MS) return null;
-        return {
-            pat: String(data.pat),
-            savedAt: Number(data.savedAt),
-            expiresAt: Number(data.savedAt) + TTL_MS,
-        };
-    } catch {
-        return null;
-    }
-}
-
-function parseCookies(header) {
-    const out = {};
-    if (!header) return out;
-    for (const part of String(header).split(";")) {
-        const i = part.indexOf("=");
-        if (i === -1) continue;
-        const name = part.slice(0, i).trim();
-        const value = part.slice(i + 1).trim();
-        try {
-            out[name] = decodeURIComponent(value);
-        } catch {
-            out[name] = value;
-        }
-    }
-    return out;
-}
-
-export function sessionFromCookieHeader(header) {
-    const token = parseCookies(header)[COOKIE_NAME];
-    if (!token) return null;
-    return openSession(token);
-}
-
-function setCookieHeader(token, clear = false) {
-    return [
-        `${COOKIE_NAME}=${clear ? "" : token}`,
-        "Path=/",
-        "HttpOnly",
-        "SameSite=Lax",
-        clear ? "Max-Age=0" : `Max-Age=${Math.floor(TTL_MS / 1000)}`,
-    ].join("; ");
-}
-
-function publicSession(session) {
-    if (!session) return { connected: false };
-    return {
-        connected: true,
-        savedAt: session.savedAt,
-        expiresAt: session.expiresAt,
-        remainingMs: session.expiresAt - Date.now(),
-    };
-}
-
 function sendJson(res, body, status = 200, extra = {}) {
     res.statusCode = status;
     res.setHeader("Content-Type", "application/json");
@@ -125,15 +45,6 @@ function readBody(req) {
         req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
         req.on("error", reject);
     });
-}
-
-async function patIsValid(org, pat) {
-    const auth = "Basic " + Buffer.from(`:${pat}`).toString("base64");
-    const res = await fetch(
-        `https://${org}.visualstudio.com/_apis/projects?api-version=7.1&$top=1`,
-        { headers: { Authorization: auth }, redirect: "manual" },
-    );
-    return res.status === 200;
 }
 
 export function adoPlugin() {
@@ -187,12 +98,15 @@ export function adoPlugin() {
 
 async function handleSession(req, res, org) {
     const session = sessionFromCookieHeader(req.headers.cookie);
+    const secure = false;
     if (req.method === "GET") {
         sendJson(res, publicSession(session));
         return;
     }
     if (req.method === "DELETE") {
-        sendJson(res, { connected: false }, 200, { "Set-Cookie": setCookieHeader("", true) });
+        sendJson(res, { connected: false }, 200, {
+            "Set-Cookie": setCookieHeader("", { secure, clear: true }),
+        });
         return;
     }
     if (req.method !== "POST") {
@@ -213,7 +127,7 @@ async function handleSession(req, res, org) {
     }
     let valid = false;
     try {
-        valid = await patIsValid(org, pat);
+        valid = await adoPatIsValid(org, pat);
     } catch {
         sendJson(res, { error: "Couldn't reach Azure DevOps to check that token." }, 502);
         return;
@@ -228,6 +142,6 @@ async function handleSession(req, res, org) {
     }
     const savedAt = Date.now();
     sendJson(res, publicSession({ pat, savedAt, expiresAt: savedAt + TTL_MS }), 200, {
-        "Set-Cookie": setCookieHeader(sealSession(pat, savedAt)),
+        "Set-Cookie": setCookieHeader(sealSession(pat, savedAt), { secure }),
     });
 }
