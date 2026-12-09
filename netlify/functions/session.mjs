@@ -12,7 +12,7 @@ import {
     setCookieHeader,
 } from "./lib/session.mjs";
 
-const ORG = process.env.ADO_ORG || process.env.VITE_ADO_ORG || "aucklandtransport";
+const ORG = process.env.ADO_ORG || "aucklandtransport";
 
 const json = (body, status = 200, headers = {}) =>
     new Response(JSON.stringify(body), {
@@ -26,10 +26,7 @@ const json = (body, status = 200, headers = {}) =>
 
 export default async (req) => {
     const url = new URL(req.url);
-    const forwarded = req.headers.get("x-forwarded-proto");
-    const secure = forwarded
-        ? forwarded.split(",")[0].trim() === "https"
-        : url.protocol === "https:";
+    const secure = url.protocol === "https:";
     const session = sessionFromCookieHeader(req.headers.get("cookie"));
 
     if (req.method === "GET") {
@@ -37,9 +34,11 @@ export default async (req) => {
     }
 
     if (req.method === "DELETE") {
-        return json({ connected: false }, 200, {
-            "Set-Cookie": setCookieHeader("", { secure, clear: true }),
-        });
+        return json(
+            { connected: false },
+            200,
+            { "Set-Cookie": setCookieHeader("", { secure, clear: true }) },
+        );
     }
 
     if (req.method === "POST") {
@@ -52,29 +51,29 @@ export default async (req) => {
         } catch {
             return json({ error: "Invalid body." }, 400);
         }
-        const pat = typeof body?.pat === "string" ? body.pat.trim() : "";
+        const pat = typeof body.pat === "string" ? body.pat.trim() : "";
         if (!pat) {
-            return json({ error: "Enter your personal access token." }, 400);
+            return json({ error: "Enter your Personal Access Token." }, 400);
         }
-        let valid = false;
-        try {
-            valid = await adoPatIsValid(ORG, pat);
-        } catch {
-            return json({ error: "Couldn't reach Azure DevOps to check that token." }, 502);
-        }
-        if (!valid) {
+        if (!(await adoPatIsValid(ORG, pat))) {
             return json(
                 {
-                    error: "That token was rejected. Check it is scoped to this organisation and has not expired.",
+                    error: "That token was rejected — check it's correct and hasn't expired.",
                 },
                 401,
             );
         }
         const savedAt = Date.now();
         const token = sealSession(pat, savedAt);
-        return json(publicSession({ pat, savedAt, expiresAt: savedAt + TTL_MS }), 200, {
-            "Set-Cookie": setCookieHeader(token, { secure }),
-        });
+        return json(
+            publicSession({
+                pat,
+                savedAt,
+                expiresAt: savedAt + TTL_MS,
+            }),
+            200,
+            { "Set-Cookie": setCookieHeader(token, { secure }) },
+        );
     }
 
     return json({ error: "Method not allowed." }, 405);

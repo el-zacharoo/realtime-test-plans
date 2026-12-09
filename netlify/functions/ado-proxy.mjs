@@ -12,21 +12,20 @@
 
 import { sessionFromCookieHeader } from "./lib/session.mjs";
 
-const ORG = process.env.ADO_ORG || process.env.VITE_ADO_ORG || "aucklandtransport";
+const ORG = process.env.ADO_ORG || "aucklandtransport";
 const ADO_BASE = `https://${ORG}.visualstudio.com`;
 
 export default async (req) => {
     const url = new URL(req.url);
-    // config.path keeps /ado-api/... . A toml rewrite to the function URL
-    // arrives as /.netlify/functions/ado-proxy/... . Strip whichever prefix
-    // is present so the ADO path stays the same.
-    const adoPath = url.pathname
-        .replace(/^\/\.netlify\/functions\/ado-proxy/, "")
-        .replace(/^\/ado-api/, "");
+
+    // Strip the "/ado-api" prefix to get the real ADO path; keep the query.
+    const adoPath = url.pathname.replace(/^\/ado-api/, "");
     const target = `${ADO_BASE}${adoPath}${url.search}`;
 
+    const headers = {};
     const session = sessionFromCookieHeader(req.headers.get("cookie"));
-    if (!session?.pat) {
+    const pat = session?.pat;
+    if (!pat) {
         return new Response(JSON.stringify({ message: "Not connected" }), {
             status: 401,
             headers: {
@@ -35,10 +34,8 @@ export default async (req) => {
             },
         });
     }
-
-    const headers = {
-        Authorization: "Basic " + Buffer.from(`:${session.pat}`).toString("base64"),
-    };
+    headers["Authorization"] =
+        "Basic " + Buffer.from(`:${pat}`).toString("base64");
     const contentType = req.headers.get("content-type");
     if (contentType) headers["Content-Type"] = contentType;
 
@@ -57,12 +54,15 @@ export default async (req) => {
     return new Response(body, {
         status: adoRes.status,
         headers: {
-            "Content-Type": adoRes.headers.get("content-type") || "application/json",
+            "Content-Type":
+                adoRes.headers.get("content-type") || "application/json",
             "Cache-Control": "no-store",
         },
     });
 };
 
+// Bind this function directly to the "/ado-api/*" route so the browser's
+// existing same-origin requests reach it unchanged (no rewrite needed).
 export const config = {
     path: "/ado-api/*",
 };

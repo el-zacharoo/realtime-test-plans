@@ -1,7 +1,11 @@
+# Netlify build + runtime config.
+#
 # The static bundle in dist/ has no server, so the Vite dev-server proxy that
-# forwards "/ado-api/..." and the "/session" middleware do NOT exist in
-# production. netlify/functions/session.mjs and ado-proxy.mjs replace them.
-# Their `config.path` routes are matched before the SPA fallback.
+# forwards "/ado-api/..." to Azure DevOps does NOT exist in production. The
+# function in netlify/functions/ado-proxy.mjs replaces it: it unseals the
+# HttpOnly session cookie and forwards Basic auth to ADO. See that function's
+# `config.path` for the "/ado-api/*" route binding. /session is its own
+# function (login / status / logout).
 
 [build]
   command = "npm run build"
@@ -12,21 +16,10 @@
   # Node 18+ gives the function a global fetch(), which it relies on.
   node_bundler = "esbuild"
 
-# These must sit above the SPA fallback. Otherwise `from = "/*"` serves
-# index.html for /session (GET) and an empty 404 for POST, and the browser
-# reports "Unexpected end of JSON input" instead of saving the token.
-[[redirects]]
-  from = "/session"
-  to = "/.netlify/functions/session"
-  status = 200
-  force = true
-
-[[redirects]]
-  from = "/ado-api/*"
-  to = "/.netlify/functions/ado-proxy/:splat"
-  status = 200
-  force = true
-
+# SPA fallback. The /session and /ado-api/* function routes are matched
+# before this catch-all. Do not rewrite those paths onto
+# /.netlify/functions/* — that loads the unbundled module with require()
+# and the function crashes before it can accept the token.
 [[redirects]]
   from = "/*"
   to = "/index.html"

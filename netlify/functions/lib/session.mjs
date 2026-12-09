@@ -30,7 +30,10 @@ function key() {
 export function sealSession(pat, savedAt = Date.now()) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key(), iv);
-    const plain = Buffer.from(JSON.stringify({ pat, savedAt }), "utf8");
+    const plain = Buffer.from(
+        JSON.stringify({ pat, savedAt }),
+        "utf8",
+    );
     const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
     const tag = cipher.getAuthTag();
     return Buffer.concat([iv, tag, enc]).toString("base64url");
@@ -45,7 +48,10 @@ export function openSession(token) {
         const enc = buf.subarray(28);
         const decipher = createDecipheriv("aes-256-gcm", key(), iv);
         decipher.setAuthTag(tag);
-        const plain = Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
+        const plain = Buffer.concat([
+            decipher.update(enc),
+            decipher.final(),
+        ]).toString("utf8");
         const data = JSON.parse(plain);
         if (!data?.pat || !data.savedAt) return null;
         if (Date.now() - data.savedAt > TTL_MS) return null;
