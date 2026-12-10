@@ -1,13 +1,14 @@
 import { suiteUrl } from "../lib/plan";
-import { BUCKETS, type TrendSlot } from "../lib/volume";
+import { BUCKETS, formatRun, type TrendSlot } from "../lib/volume";
 
 interface ReleaseTableProps {
     slots: TrendSlot[];
+    runsKnown: boolean;
     selectedId: number | null;
     onSelect: (id: number) => void;
 }
 
-export function ReleaseTable({ slots, selectedId, onSelect }: ReleaseTableProps) {
+export function ReleaseTable({ slots, runsKnown, selectedId, onSelect }: ReleaseTableProps) {
     return (
         <div className="table-wrap">
             <table>
@@ -18,6 +19,7 @@ export function ReleaseTable({ slots, selectedId, onSelect }: ReleaseTableProps)
                         <th scope="col" className="num">
                             Test cases
                         </th>
+                        <th scope="col">Last run</th>
                         {BUCKETS.map((bucket) => (
                             <th key={bucket.key} scope="col" className="num">
                                 {bucket.short}
@@ -52,6 +54,9 @@ export function ReleaseTable({ slots, selectedId, onSelect }: ReleaseTableProps)
                                     )}
                                 </th>
                                 <td className="num">{release ? release.totalCases.toLocaleString("en-NZ") : "—"}</td>
+                                <td className={release ? formatRun(release.outcome, release.lastRunAt, runsKnown).className : undefined}>
+                                    {release ? formatRun(release.outcome, release.lastRunAt, runsKnown).text : "—"}
+                                </td>
                                 {BUCKETS.map((bucket) => (
                                     <td key={bucket.key} className="num">
                                         {release ? release.buckets[bucket.key].toLocaleString("en-NZ") : "—"}

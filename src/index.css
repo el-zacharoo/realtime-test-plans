@@ -40,7 +40,7 @@ h2 { font-size: 1.15rem; }
 }
 
 .page {
-    max-width: 1120px;
+    max-width: 1600px;
     margin: 0 auto;
     padding: 28px 20px 72px;
     display: flex;
@@ -191,6 +191,77 @@ input:focus-visible, button:focus-visible, a:focus-visible, .bar-hit:focus-visib
 .chart .xlabel.missing { fill: #9aa3b2; }
 .chart .axis-title { font-size: 12px; fill: #1e2433; }
 .chart .bar { fill: #0073bd; }
+.chart .bar.status-passed,
+.doughnut-swatch.status-passed { background: #107c10; fill: #107c10; }
+.doughnut-seg.status-passed { stroke: #107c10; }
+.chart .bar.status-failed,
+.doughnut-swatch.status-failed { background: #d13438; fill: #d13438; }
+.doughnut-seg.status-failed { stroke: #d13438; }
+.chart .bar.status-blocked,
+.doughnut-swatch.status-blocked { background: #ca5010; fill: #ca5010; }
+.doughnut-seg.status-blocked { stroke: #ca5010; }
+.chart .bar.status-warning,
+.doughnut-swatch.status-warning { background: #8a6914; fill: #8a6914; }
+.doughnut-seg.status-warning { stroke: #8a6914; }
+.chart .bar.status-progress,
+.doughnut-swatch.status-progress { background: #0078d4; fill: #0078d4; }
+.doughnut-seg.status-progress { stroke: #0078d4; }
+.chart .bar.status-aborted,
+.doughnut-swatch.status-aborted { background: #605e5c; fill: #605e5c; }
+.doughnut-seg.status-aborted { stroke: #605e5c; }
+.chart .bar.status-na,
+.doughnut-swatch.status-na { background: #8a8886; fill: #8a8886; }
+.doughnut-seg.status-na { stroke: #8a8886; }
+.chart .bar.status-notrun,
+.doughnut-swatch.status-notrun { background: #c8c6c4; fill: #c8c6c4; }
+.doughnut-seg.status-notrun { stroke: #c8c6c4; }
+
+.status-passed { color: #107c10; }
+.status-failed { color: #d13438; }
+.status-blocked { color: #ca5010; }
+.status-warning { color: #8a6914; }
+.status-progress { color: #0078d4; }
+.status-aborted { color: #605e5c; }
+.status-na { color: #8a8886; }
+.status-notrun { color: #605e5c; }
+
+.outcomes-panel {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid #e6ebf1;
+    scroll-margin: 16px;
+}
+.outcomes-panel h2 { margin-bottom: 14px; }
+.outcomes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 28px 40px;
+}
+.doughnut { width: 220px; height: 220px; flex: none; font-family: inherit; }
+.doughnut-seg { fill: none; stroke-width: 28; }
+.doughnut-total { fill: #1e2433; font-weight: 700; }
+.doughnut-caption { fill: #5c6778; font-size: 13px; }
+.doughnut-legend {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    flex: 1;
+    min-width: 240px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px 28px;
+}
+.doughnut-legend li {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr) auto auto;
+    gap: 10px;
+    align-items: center;
+}
+.doughnut-swatch { width: 12px; height: 12px; border-radius: 99px; }
+.doughnut-count, .doughnut-pct { font-variant-numeric: tabular-nums; font-weight: 650; }
+.doughnut-pct { color: #5c6778; min-width: 3rem; text-align: right; }
+.tree-row.selected { background: #e8f3fb; }
 .chart .bar.active { fill: #005790; }
 .chart .slot-wash { fill: #e8f3fb; }
 .chart .hit { fill: transparent; }

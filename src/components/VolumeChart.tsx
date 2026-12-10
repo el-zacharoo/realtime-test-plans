@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { TrendSlot } from "../lib/volume";
+import { formatNzDate, type TrendSlot } from "../lib/volume";
 
 interface VolumeChartProps {
     slots: TrendSlot[];
@@ -93,7 +93,7 @@ export function VolumeChart({ slots, selectedId, onSelect }: VolumeChartProps) {
                                     className="bar-hit"
                                     tabIndex={0}
                                     role="button"
-                                    aria-label={`Release ${slot.label}, ${total} test cases`}
+                                    aria-label={`Release ${slot.label}, ${total} test cases${formatNzDate(release.lastRunAt) ? `, last run ${formatNzDate(release.lastRunAt)}` : ", not run"}`}
                                     aria-pressed={selected}
                                     onClick={() => onSelect(release.id)}
                                     onKeyDown={(event) => {

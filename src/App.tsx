@@ -2,31 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { AuthError, isAbort, loadManualTestVolume } from "./api/ado";
 import { destroySession, fetchSession } from "./api/session";
 import { ConnectScreen } from "./components/ConnectScreen";
+import { OutcomeChart } from "./components/OutcomeChart";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { SuiteTree } from "./components/SuiteTree";
 import { VolumeChart } from "./components/VolumeChart";
 import { suiteUrl } from "./lib/plan";
 import {
+    formatNzDate,
+    formatRun,
     latestRelease,
     peakRelease,
     testLabel,
     type ManualTestVolume,
     type ReleaseVolume,
+    type SuiteNode,
 } from "./lib/volume";
 
 type Gate = "checking" | "out" | "in";
-
-function formatUpdated(iso: string | null): string | null {
-    if (!iso) return null;
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return null;
-    return new Intl.DateTimeFormat("en-NZ", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        timeZone: "Pacific/Auckland",
-    }).format(date);
-}
 
 function missingLabel(labels: string[]): string | null {
     if (!labels.length) return null;
@@ -103,6 +95,9 @@ function Dashboard({
     const [data, setData] = useState<ManualTestVolume | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
+    const [groupId, setGroupId] = useState<number | null>(null);
+    const outcomesRef = useRef<HTMLDivElement>(null);
+    const revealOutcomes = useRef(false);
     const onAuthErrorRef = useRef(onAuthError);
     onAuthErrorRef.current = onAuthError;
 
@@ -115,7 +110,9 @@ function Dashboard({
             .then((volume) => {
                 if (controller.signal.aborted) return;
                 setData(volume);
-                setSelectedId(latestRelease(volume.releases)?.id ?? volume.otherSuites[0]?.id ?? null);
+                const initial = latestRelease(volume.releases)?.id ?? volume.otherSuites[0]?.id ?? null;
+                setSelectedId(initial);
+                setGroupId(initial);
             })
             .catch((err: unknown) => {
                 if (controller.signal.aborted || isAbort(err)) return;
@@ -129,7 +126,32 @@ function Dashboard({
     }, [attempt]);
 
     const selected = findRelease(data, selectedId);
-    const updated = formatUpdated(data?.updatedAt ?? null);
+    const group = selected ? findSuite(selected.tree, groupId) ?? selected.tree : null;
+    const updated = formatNzDate(data?.updatedAt ?? null);
+    const groupRun = group && data ? formatRun(group.outcome, group.lastRunAt, data.runsKnown) : null;
+    const groupLabel =
+        group && selected
+            ? group.id !== selected.id
+                ? group.title
+                : selected.number != null
+                  ? `Release ${selected.number}`
+                  : selected.title
+            : "";
+    const chooseRelease = (id: number) => {
+        revealOutcomes.current = true;
+        setSelectedId(id);
+        setGroupId(id);
+    };
+    const chooseGroup = (id: number) => {
+        revealOutcomes.current = true;
+        setGroupId(id);
+    };
+
+    useEffect(() => {
+        if (!revealOutcomes.current) return;
+        revealOutcomes.current = false;
+        outcomesRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, [selectedId, groupId]);
     const peak = data ? peakRelease(data.releases) : null;
     const latest = data ? latestRelease(data.releases) : null;
     const missing = data ? missingLabel(data.slots.filter((slot) => !slot.release).map((slot) => slot.label)) : null;
@@ -204,7 +226,19 @@ function Dashboard({
                                 {updated ? ` Suite last updated ${updated}.` : ""}
                             </p>
                         </div>
-                        <VolumeChart slots={data.slots} selectedId={selectedId} onSelect={setSelectedId} />
+                        <VolumeChart slots={data.slots} selectedId={selectedId} onSelect={chooseRelease} />
+                        <div className="outcomes-panel" ref={outcomesRef}>
+                            <h2>
+                                Outcomes
+                                <span className="quiet"> · {groupLabel}</span>
+                                {groupRun ? <span className={groupRun.className}> · {groupRun.text}</span> : null}
+                            </h2>
+                            {data.runsKnown && group ? (
+                                <OutcomeChart counts={group.counts} title={groupLabel} />
+                            ) : (
+                                <p className="note">Outcome counts need Test Management (Read) on the token.</p>
+                            )}
+                        </div>
                         <p className="source">
                             Source: Azure DevOps · {data.planTitle} · {data.suiteTitle} · test plan {data.planId}
                         </p>
@@ -214,18 +248,22 @@ function Dashboard({
                         <section className="card">
                             <h2>In the suite, outside a numbered release</h2>
                             <ul className="other-list">
-                                {data.otherSuites.map((suite) => (
+                                {data.otherSuites.map((suite) => {
+                                    const lastRun = formatNzDate(suite.lastRunAt);
+                                    return (
                                     <li key={suite.id}>
                                         <button
                                             type="button"
                                             className={suite.id === selectedId ? "other selected" : "other"}
                                             aria-pressed={suite.id === selectedId}
-                                            onClick={() => setSelectedId(suite.id)}>
+                                            onClick={() => chooseRelease(suite.id)}>
                                             <span>{suite.title}</span>
                                             <strong>{testLabel(suite.totalCases)}</strong>
+                                            <span className="rel-title">{lastRun ? `Last run ${lastRun}` : data.runsKnown ? "Not run" : "Last run unavailable"}</span>
                                         </button>
                                     </li>
-                                ))}
+                                    );
+                                })}
                             </ul>
                         </section>
                     ) : null}
@@ -233,8 +271,8 @@ function Dashboard({
                     <section className="card">
                         <div className="section-head">
                             <h2>
-                                {selected.number != null ? `Release ${selected.number}` : selected.title}
-                                <span className="quiet"> · {testLabel(selected.totalCases)}</span>
+                                {groupLabel}
+                                <span className="quiet"> · {testLabel(group?.totalCases ?? selected.totalCases)}</span>
                             </h2>
                             <a href={suiteUrl(selected.id)} target="_blank" rel="noreferrer">
                                 Open this suite
@@ -243,7 +281,12 @@ function Dashboard({
                         {selected.number != null && selected.title !== `Release ${selected.number}` ? (
                             <p className="note">{selected.title}</p>
                         ) : null}
-                        <SuiteTree node={selected.tree} />
+                        <SuiteTree
+                            node={selected.tree}
+                            runsKnown={data.runsKnown}
+                            selectedId={group?.id ?? selected.id}
+                            onSelect={chooseGroup}
+                        />
                     </section>
 
                     <section className="card">
@@ -252,15 +295,25 @@ function Dashboard({
                             <p className="note">
                                 Folder columns count test cases under the suite directly inside the release:
                                 pre-production, integration, test environment, or anything else. The total is distinct
-                                across those folders.
+                                across those folders. Last run is the most recent completed result in that release.
                             </p>
                         </div>
-                        <ReleaseTable slots={data.slots} selectedId={selectedId} onSelect={setSelectedId} />
+                        <ReleaseTable slots={data.slots} runsKnown={data.runsKnown} selectedId={selectedId} onSelect={chooseRelease} />
                     </section>
                 </>
             ) : null}
         </main>
     );
+}
+
+function findSuite(node: SuiteNode, id: number | null): SuiteNode | null {
+    if (id == null) return null;
+    if (node.id === id) return node;
+    for (const child of node.children) {
+        const found = findSuite(child, id);
+        if (found) return found;
+    }
+    return null;
 }
 
 function findRelease(data: ManualTestVolume | null, id: number | null): ReleaseVolume | null {

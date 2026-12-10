@@ -1,6 +1,14 @@
 import { parseMembership, type Membership } from "../lib/membership";
 import { PLAN_ID, PROJECT, RELEASES_SUITE_ID } from "../lib/plan";
-import { buildManualTestVolume, type ManualTestVolume } from "../lib/volume";
+import {
+    addOutcomeCounts,
+    buildManualTestVolume,
+    classifyOutcome,
+    emptyOutcomeCounts,
+    OUTCOME_KEYS,
+    type ManualTestVolume,
+    type SuiteRun,
+} from "../lib/volume";
 
 const API = "7.1";
 const AUDIT_FIELD = "Microsoft.VSTS.TCM.TestSuiteAudit";
@@ -22,6 +30,17 @@ interface WorkItem {
     id: number;
     fields: Record<string, unknown>;
 }
+
+interface TestPoint {
+    outcome?: unknown;
+    lastResult?: { outcome?: unknown; completedDate?: string };
+    results?: {
+        outcome?: unknown;
+        lastResultDetails?: { dateCompleted?: string };
+    };
+}
+
+type PointSource = "test" | "testplan";
 
 function isAbort(error: unknown): boolean {
     return error instanceof DOMException && error.name === "AbortError";
@@ -65,6 +84,128 @@ async function fetchUpdates(id: number, signal: AbortSignal): Promise<AdoUpdate[
         if (page.length < 200) return updates;
         skip += page.length;
     }
+}
+
+function pointOutcome(point: TestPoint): unknown {
+    const candidates = [point.lastResult?.outcome, point.results?.outcome, point.outcome];
+    for (const candidate of candidates) {
+        if (classifyOutcome(candidate) !== "notRun") return candidate;
+    }
+    return candidates.find((candidate) => candidate != null && candidate !== "") ?? candidates[0];
+}
+
+function pointCompletedAt(point: TestPoint): string | null {
+    const outcome = classifyOutcome(pointOutcome(point));
+    if (outcome === "notRun" || outcome === "notApplicable") return null;
+    const completed = point.results?.lastResultDetails?.dateCompleted ?? point.lastResult?.completedDate;
+    return typeof completed === "string" && completed.trim() ? completed : null;
+}
+
+function tallyPoints(points: TestPoint[]): SuiteRun {
+    const counts = emptyOutcomeCounts();
+    let at: string | null = null;
+    for (const point of points) {
+        counts[classifyOutcome(pointOutcome(point))] += 1;
+        const completed = pointCompletedAt(point);
+        if (completed && (!at || completed > at)) at = completed;
+    }
+    return { at, counts };
+}
+
+function pointTotal(run: SuiteRun): number {
+    let total = 0;
+    for (const key of OUTCOME_KEYS) total += run.counts[key];
+    return total;
+}
+
+function pointsPath(suiteId: number, source: PointSource, continuation: string): string {
+    const token = continuation ? `&continuationToken=${encodeURIComponent(continuation)}` : "";
+    const project = encodeURIComponent(PROJECT);
+    if (source === "testplan") {
+        return `/ado-api/${project}/_apis/testplan/Plans/${PLAN_ID}/Suites/${suiteId}/TestPoint?includePointDetails=true&api-version=${API}${token}`;
+    }
+    return `/ado-api/${project}/_apis/test/Plans/${PLAN_ID}/Suites/${suiteId}/points?api-version=${API}${token}`;
+}
+
+async function readSuitePoints(
+    suiteId: number,
+    source: PointSource,
+    signal: AbortSignal,
+): Promise<{ run: SuiteRun; unavailable: boolean; missing: boolean }> {
+    let run = tallyPoints([]);
+    let continuation = "";
+    let page = 0;
+    for (;;) {
+        // Do not use adoResponse. A 401 here means this token cannot read test
+        // results. The release dashboard only needs Work Items (Read), and
+        // treating this 401 as a rejected PAT signs the user straight back out.
+        const response = await fetch(pointsPath(suiteId, source, continuation), { credentials: "include", signal });
+        if (response.status === 401 || response.status === 403 || response.status === 302 || response.status === 203) {
+            return { run, unavailable: true, missing: false };
+        }
+        if (response.status === 404 || response.status === 400) {
+            return { run, unavailable: false, missing: page === 0 };
+        }
+        if (!response.ok) throw new Error(`Couldn't read test results for suite ${suiteId} (${response.status}).`);
+        const data = (await response.json()) as { value?: TestPoint[]; continuationToken?: string };
+        const tally = tallyPoints(data.value ?? []);
+        run = {
+            at: tally.at && (!run.at || tally.at > run.at) ? tally.at : run.at,
+            counts: addOutcomeCounts(run.counts, tally.counts),
+        };
+        page += 1;
+        const next = response.headers.get("x-ms-continuationtoken") || data.continuationToken || "";
+        if (!next || next === continuation) return { run, unavailable: false, missing: false };
+        continuation = next;
+    }
+}
+
+async function fetchSuiteLastRun(
+    suiteId: number,
+    source: PointSource,
+    signal: AbortSignal,
+): Promise<{ run: SuiteRun; unavailable: boolean; missing: boolean }> {
+    return readSuitePoints(suiteId, source, signal);
+}
+
+async function fetchLastRuns(
+    ids: number[],
+    signal: AbortSignal,
+): Promise<{ runs: Map<number, SuiteRun>; known: boolean }> {
+    const runs = new Map<number, SuiteRun>();
+    if (!ids.length) return { runs, known: true };
+    let source: PointSource = "test";
+    let first = await fetchSuiteLastRun(ids[0], source, signal);
+    if (first.unavailable) return { runs, known: false };
+    if (first.missing || pointTotal(first.run) === 0) {
+        const alt = await fetchSuiteLastRun(ids[0], "testplan", signal);
+        if (alt.unavailable) return { runs, known: false };
+        if (first.missing || (!alt.missing && pointTotal(alt.run) > pointTotal(first.run))) {
+            source = "testplan";
+            first = alt;
+        }
+    }
+    runs.set(ids[0], first.run);
+    let cursor = 1;
+    let unavailable = false;
+
+    async function run(): Promise<void> {
+        for (;;) {
+            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+            const index = cursor;
+            cursor += 1;
+            if (index >= ids.length || unavailable) return;
+            const result = await fetchSuiteLastRun(ids[index], source, signal);
+            if (result.unavailable) {
+                unavailable = true;
+                return;
+            }
+            runs.set(ids[index], result.run);
+        }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(POOL, ids.length) }, () => run()));
+    return { runs, known: !unavailable };
 }
 
 async function fetchTitles(ids: number[], into: Map<number, string>, signal: AbortSignal): Promise<void> {
@@ -171,11 +312,16 @@ export async function loadManualTestVolume(
     if (typeof suiteTitle === "string") titles.set(RELEASES_SUITE_ID, suiteTitle);
     const changed = suite.fields["System.ChangedDate"];
 
-    await fetchTitles(
-        [...membership.keys()].filter((id) => id !== RELEASES_SUITE_ID),
-        titles,
-        signal,
-    );
+    const suiteIds = [...membership.keys()];
+    const withCases = suiteIds.filter((id) => (membership.get(id)?.cases.length ?? 0) > 0);
+    const [, runs] = await Promise.all([
+        fetchTitles(
+            suiteIds.filter((id) => id !== RELEASES_SUITE_ID),
+            titles,
+            signal,
+        ),
+        fetchLastRuns(withCases, signal),
+    ]);
 
     return buildManualTestVolume({
         planId: PLAN_ID,
@@ -185,6 +331,8 @@ export async function loadManualTestVolume(
         updatedAt: typeof changed === "string" ? changed : null,
         membership,
         titles,
+        lastRunAt: runs.runs,
+        runsKnown: runs.known,
     });
 }
 
